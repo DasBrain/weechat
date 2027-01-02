@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2003-2026 Sébastien Helleu <flashcode@flashtux.org>
+ * SPDX-FileCopyrightText: 2003-2027 Sébastien Helleu <flashcode@flashtux.org>
  * SPDX-FileCopyrightText: 2005-2008 Emmanuel Bouthenot <kolter@openics.org>
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -871,6 +871,10 @@ weechat_perl_reload_name (const char *name)
 /*
  * Evaluate perl source code.
  *
+ * The code evaluated can itself evaluate code (nested eval): the eval script is
+ * then unloaded only at the end of the first eval, and the state of eval is
+ * restored at the end.
+ *
  * Return:
  *   1: OK
  *   0: error
@@ -881,7 +885,9 @@ weechat_perl_eval (struct t_gui_buffer *buffer, int send_to_buffer_as_input,
                    int exec_commands, const char *code)
 {
     void *func_argv[1], *result;
-    int old_perl_quiet;
+    struct t_gui_buffer *old_eval_buffer;
+    int old_perl_quiet, old_eval_mode, old_eval_send_input;
+    int old_eval_exec_commands;
 
     if (!perl_script_eval)
     {
@@ -894,7 +900,18 @@ weechat_perl_eval (struct t_gui_buffer *buffer, int send_to_buffer_as_input,
             return 0;
     }
 
+    /*
+     * The script is running until the end of eval (including the display of
+     * output, which can execute commands): a nested eval must not unload it.
+     */
+    perl_script_eval->running++;
+
     weechat_perl_output_flush ();
+
+    old_eval_mode = perl_eval_mode;
+    old_eval_send_input = perl_eval_send_input;
+    old_eval_exec_commands = perl_eval_exec_commands;
+    old_eval_buffer = perl_eval_buffer;
 
     perl_eval_mode = 1;
     perl_eval_send_input = send_to_buffer_as_input;
@@ -911,12 +928,15 @@ weechat_perl_eval (struct t_gui_buffer *buffer, int send_to_buffer_as_input,
 
     weechat_perl_output_flush ();
 
-    perl_eval_mode = 0;
-    perl_eval_send_input = 0;
-    perl_eval_exec_commands = 0;
-    perl_eval_buffer = NULL;
+    perl_eval_mode = old_eval_mode;
+    perl_eval_send_input = old_eval_send_input;
+    perl_eval_exec_commands = old_eval_exec_commands;
+    perl_eval_buffer = old_eval_buffer;
 
-    if (!weechat_config_boolean (perl_config_look_eval_keep_context))
+    perl_script_eval->running--;
+
+    if (!weechat_config_boolean (perl_config_look_eval_keep_context)
+        && (perl_script_eval->running == 0))
     {
         old_perl_quiet = perl_quiet;
         perl_quiet = 1;

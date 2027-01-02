@@ -1,6 +1,6 @@
 /*
  * SPDX-FileCopyrightText: 2013 Koka El Kiwi <kokakiwi@kokakiwi.net>
- * SPDX-FileCopyrightText: 2015-2026 Sébastien Helleu <flashcode@flashtux.org>
+ * SPDX-FileCopyrightText: 2015-2027 Sébastien Helleu <flashcode@flashtux.org>
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -641,6 +641,9 @@ weechat_js_reload_name (const char *name)
 /*
  * Evaluate javascript source code.
  *
+ * The code evaluated can itself evaluate code (nested eval): the eval script is
+ * then unloaded only at the end of the first eval.
+ *
  * Return:
  *   1: OK
  *   0: error
@@ -669,6 +672,12 @@ weechat_js_eval (struct t_gui_buffer *buffer, int send_to_buffer_as_input,
             return 0;
     }
 
+    /*
+     * The script is running until the end of eval (including the display of
+     * output, which can execute commands): a nested eval must not unload it.
+     */
+    js_script_eval->running++;
+
     func_argv[0] = (char *)code;
     result = weechat_js_exec (js_script_eval,
                               WEECHAT_SCRIPT_EXEC_IGNORE,
@@ -677,7 +686,10 @@ weechat_js_eval (struct t_gui_buffer *buffer, int send_to_buffer_as_input,
     /* Result is ignored. */
     free (result);
 
-    if (!weechat_config_boolean (js_config_look_eval_keep_context))
+    js_script_eval->running--;
+
+    if (!weechat_config_boolean (js_config_look_eval_keep_context)
+        && (js_script_eval->running == 0))
     {
         old_js_quiet = js_quiet;
         js_quiet = 1;

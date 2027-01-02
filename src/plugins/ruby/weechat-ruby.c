@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2003-2026 Sébastien Helleu <flashcode@flashtux.org>
+ * SPDX-FileCopyrightText: 2003-2027 Sébastien Helleu <flashcode@flashtux.org>
  * SPDX-FileCopyrightText: 2005-2007 Emmanuel Bouthenot <kolter@openics.org>
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -877,6 +877,10 @@ weechat_ruby_unload_all (void)
 /*
  * Evaluate ruby source code.
  *
+ * The code evaluated can itself evaluate code (nested eval): the eval script is
+ * then unloaded only at the end of the first eval, and the state of eval is
+ * restored at the end.
+ *
  * Return:
  *   1: OK
  *   0: error
@@ -888,7 +892,9 @@ weechat_ruby_eval (struct t_gui_buffer *buffer, int send_to_buffer_as_input,
 {
     void *func_argv[1], *result;
     char empty_arg[1] = { '\0' };
-    int old_ruby_quiet;
+    struct t_gui_buffer *old_eval_buffer;
+    int old_ruby_quiet, old_eval_mode, old_eval_send_input;
+    int old_eval_exec_commands;
 
     if (!ruby_script_eval)
     {
@@ -901,7 +907,18 @@ weechat_ruby_eval (struct t_gui_buffer *buffer, int send_to_buffer_as_input,
             return 0;
     }
 
+    /*
+     * The script is running until the end of eval (including the display of
+     * output, which can execute commands): a nested eval must not unload it.
+     */
+    ruby_script_eval->running++;
+
     weechat_ruby_output_flush ();
+
+    old_eval_mode = ruby_eval_mode;
+    old_eval_send_input = ruby_eval_send_input;
+    old_eval_exec_commands = ruby_eval_exec_commands;
+    old_eval_buffer = ruby_eval_buffer;
 
     ruby_eval_mode = 1;
     ruby_eval_send_input = send_to_buffer_as_input;
@@ -918,12 +935,15 @@ weechat_ruby_eval (struct t_gui_buffer *buffer, int send_to_buffer_as_input,
 
     weechat_ruby_output_flush ();
 
-    ruby_eval_mode = 0;
-    ruby_eval_send_input = 0;
-    ruby_eval_exec_commands = 0;
-    ruby_eval_buffer = NULL;
+    ruby_eval_mode = old_eval_mode;
+    ruby_eval_send_input = old_eval_send_input;
+    ruby_eval_exec_commands = old_eval_exec_commands;
+    ruby_eval_buffer = old_eval_buffer;
 
-    if (!weechat_config_boolean (ruby_config_look_eval_keep_context))
+    ruby_script_eval->running--;
+
+    if (!weechat_config_boolean (ruby_config_look_eval_keep_context)
+        && (ruby_script_eval->running == 0))
     {
         old_ruby_quiet = ruby_quiet;
         ruby_quiet = 1;

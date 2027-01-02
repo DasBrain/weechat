@@ -509,6 +509,7 @@ _The file [UPGRADING.md](UPGRADING.md) contains important information about upgr
 - script: fix install of scripts left from a previous failed install
 - script: fix display of missing info in detail of script
 - script: fix crash on script buffer when option script.look.columns is long
+- scripts: fix crash on nested eval when options *.look.eval_keep_context are disabled, fix output of first eval after the nested eval
 - scripts: fix crash when a script is unloaded or reloaded while it is being loaded
 - scripts: fix crash when several scripts are installed or removed at once
 - scripts: fix out-of-bounds read with option "-" in install and autoload of scripts

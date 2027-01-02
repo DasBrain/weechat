@@ -1,6 +1,6 @@
 /*
  * SPDX-FileCopyrightText: 2006-2017 Adam Saponara <as@php.net>
- * SPDX-FileCopyrightText: 2017-2026 Sébastien Helleu <flashcode@flashtux.org>
+ * SPDX-FileCopyrightText: 2017-2027 Sébastien Helleu <flashcode@flashtux.org>
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
@@ -973,6 +973,10 @@ weechat_php_reload_name (const char *name)
 /*
  * Evaluate PHP source code.
  *
+ * The code evaluated can itself evaluate code (nested eval): the eval script is
+ * then unloaded only at the end of the first eval, and the state of eval is
+ * restored at the end.
+ *
  * Return:
  *   1: OK
  *   0: error
@@ -983,7 +987,9 @@ weechat_php_eval (struct t_gui_buffer *buffer, int send_to_buffer_as_input,
                   int exec_commands, const char *code)
 {
     struct t_plugin_script *old_php_current_script;
-    int old_php_quiet;
+    struct t_gui_buffer *old_eval_buffer;
+    int old_php_quiet, old_eval_mode, old_eval_send_input;
+    int old_eval_exec_commands;
 
     if (!php_script_eval)
     {
@@ -996,7 +1002,18 @@ weechat_php_eval (struct t_gui_buffer *buffer, int send_to_buffer_as_input,
             return 0;
     }
 
+    /*
+     * The script is running until the end of eval (including the display of
+     * output, which can execute commands): a nested eval must not unload it.
+     */
+    php_script_eval->running++;
+
     weechat_php_output_flush ();
+
+    old_eval_mode = php_eval_mode;
+    old_eval_send_input = php_eval_send_input;
+    old_eval_exec_commands = php_eval_exec_commands;
+    old_eval_buffer = php_eval_buffer;
 
     php_eval_mode = 1;
     php_eval_send_input = send_to_buffer_as_input;
@@ -1017,12 +1034,15 @@ weechat_php_eval (struct t_gui_buffer *buffer, int send_to_buffer_as_input,
 
     weechat_php_output_flush ();
 
-    php_eval_mode = 0;
-    php_eval_send_input = 0;
-    php_eval_exec_commands = 0;
-    php_eval_buffer = NULL;
+    php_eval_mode = old_eval_mode;
+    php_eval_send_input = old_eval_send_input;
+    php_eval_exec_commands = old_eval_exec_commands;
+    php_eval_buffer = old_eval_buffer;
 
-    if (!weechat_config_boolean (php_config_look_eval_keep_context))
+    php_script_eval->running--;
+
+    if (!weechat_config_boolean (php_config_look_eval_keep_context)
+        && (php_script_eval->running == 0))
     {
         old_php_quiet = php_quiet;
         php_quiet = 1;

@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2017-2026 Sébastien Helleu <flashcode@flashtux.org>
+ * SPDX-FileCopyrightText: 2017-2027 Sébastien Helleu <flashcode@flashtux.org>
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -1350,6 +1350,106 @@ TEST(Scripts, InfoEval)
     free (value);
     RECORD_CHECK_MSG_REGEX("core.weechat",
                            "^javascript: exception: Error: boom$");
+#endif
+}
+
+/*
+ * Tests nested eval: code evaluated which evaluates code with the same plugin,
+ * when the eval script is unloaded after each eval.
+ */
+
+TEST(Scripts, NestedEval)
+{
+    /*
+     * Language, code which runs a nested eval with the API function "command",
+     * then displays a command with another nested eval: it is executed only if
+     * the state of first eval is restored, when the output is flushed (there is
+     * no newline at the end, so this is after the end of the function).
+     */
+    const char *languages[][2] = {
+#ifdef HAVE_PYTHON
+        { "python",
+          "weechat.command('', '/python eval print(\"inner\")'); "
+          "print('/python eval print(\"inner2\")', end='')" },
+#endif
+#ifdef HAVE_PERL
+        { "perl",
+          "weechat::command('', '/perl eval print \"inner\";'); "
+          "print '/perl eval print \"inner2\";';" },
+#endif
+#ifdef HAVE_RUBY
+        { "ruby",
+          "Weechat.command('', '/ruby eval print \"inner\"'); "
+          "print '/ruby eval print \"inner2\"'" },
+#endif
+#ifdef HAVE_LUA
+        { "lua",
+          "weechat.command('', '/lua eval io.write(\"inner\")') "
+          "io.write('/lua eval io.write(\"inner2\")')" },
+#endif
+#ifdef HAVE_TCL
+        { "tcl",
+          "weechat::command {} {/tcl eval puts -nonewline inner}; "
+          "puts -nonewline {/tcl eval puts -nonewline inner2}" },
+#endif
+#ifdef HAVE_GUILE
+        { "guile",
+          "(weechat:command \"\" \"/guile eval (display \\\"inner\\\")\") "
+          "(display \"/guile eval (display \\\"inner2\\\")\")" },
+#endif
+#ifdef HAVE_PHP
+        { "php",
+          "weechat_command('', '/php eval echo \"inner\";'); "
+          "echo '/php eval echo \"inner2\";';" },
+#endif
+        { NULL, NULL }
+    };
+    char str_command[1024];
+    int i;
+#ifdef HAVE_JAVASCRIPT
+    char *value;
+#endif
+
+    for (i = 0; languages[i][0]; i++)
+    {
+        snprintf (str_command, sizeof (str_command),
+                  "/set %s.look.eval_keep_context off", languages[i][0]);
+        run_cmd_quiet (str_command);
+
+        snprintf (str_command, sizeof (str_command),
+                  "/%s eval -oc %s", languages[i][0], languages[i][1]);
+        record_start ();
+        run_cmd_quiet (str_command);
+        record_stop ();
+        RECORD_CHECK_MSG("core.weechat", "", "inner", NULL);
+        RECORD_CHECK_MSG("core.weechat", "", "inner2", NULL);
+
+        snprintf (str_command, sizeof (str_command),
+                  "/reset %s.look.eval_keep_context", languages[i][0]);
+        run_cmd_quiet (str_command);
+    }
+
+#ifdef HAVE_JAVASCRIPT
+    /*
+     * There is no stdout in javascript: check messages displayed.
+     *
+     * TODO: fix memory leaks in javascript plugin
+     * and keep memory leak detection enabled.
+     */
+    run_cmd_quiet ("/set javascript.look.eval_keep_context off");
+    record_start ();
+    MemoryLeakWarningPlugin::turnOffNewDeleteOverloads();
+    value = hook_info_get (
+        NULL, "javascript_eval",
+        "weechat.command('', '/javascript eval weechat.print(\"\", \"inner\")');"
+        "weechat.print('', 'outer');");
+    MemoryLeakWarningPlugin::turnOnThreadSafeNewDeleteOverloads();
+    record_stop ();
+    run_cmd_quiet ("/reset javascript.look.eval_keep_context");
+    STRCMP_EQUAL("", value);
+    free (value);
+    RECORD_CHECK_MSG("core.weechat", "", "inner", NULL);
+    RECORD_CHECK_MSG("core.weechat", "", "outer", NULL);
 #endif
 }
 

@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2011-2026 Sébastien Helleu <flashcode@flashtux.org>
+ * SPDX-FileCopyrightText: 2011-2027 Sébastien Helleu <flashcode@flashtux.org>
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -856,6 +856,10 @@ weechat_guile_reload_name (const char *name)
 /*
  * Evaluate guile source code.
  *
+ * The code evaluated can itself evaluate code (nested eval): the eval script is
+ * then unloaded only at the end of the first eval, and the state of eval is
+ * restored at the end.
+ *
  * Return:
  *   1: OK
  *   0: error
@@ -866,7 +870,9 @@ weechat_guile_eval (struct t_gui_buffer *buffer, int send_to_buffer_as_input,
                     int exec_commands, const char *code)
 {
     void *func_argv[1], *result;
-    int old_guile_quiet;
+    struct t_gui_buffer *old_eval_buffer;
+    int old_guile_quiet, old_eval_mode, old_eval_send_input;
+    int old_eval_exec_commands;
 
     if (!guile_script_eval)
     {
@@ -879,7 +885,18 @@ weechat_guile_eval (struct t_gui_buffer *buffer, int send_to_buffer_as_input,
             return 0;
     }
 
+    /*
+     * The script is running until the end of eval (including the display of
+     * output, which can execute commands): a nested eval must not unload it.
+     */
+    guile_script_eval->running++;
+
     weechat_guile_output_flush ();
+
+    old_eval_mode = guile_eval_mode;
+    old_eval_send_input = guile_eval_send_input;
+    old_eval_exec_commands = guile_eval_exec_commands;
+    old_eval_buffer = guile_eval_buffer;
 
     guile_eval_mode = 1;
     guile_eval_send_input = send_to_buffer_as_input;
@@ -896,12 +913,15 @@ weechat_guile_eval (struct t_gui_buffer *buffer, int send_to_buffer_as_input,
 
     weechat_guile_output_flush ();
 
-    guile_eval_mode = 0;
-    guile_eval_send_input = 0;
-    guile_eval_exec_commands = 0;
-    guile_eval_buffer = NULL;
+    guile_eval_mode = old_eval_mode;
+    guile_eval_send_input = old_eval_send_input;
+    guile_eval_exec_commands = old_eval_exec_commands;
+    guile_eval_buffer = old_eval_buffer;
 
-    if (!weechat_config_boolean (guile_config_look_eval_keep_context))
+    guile_script_eval->running--;
+
+    if (!weechat_config_boolean (guile_config_look_eval_keep_context)
+        && (guile_script_eval->running == 0))
     {
         old_guile_quiet = guile_quiet;
         guile_quiet = 1;

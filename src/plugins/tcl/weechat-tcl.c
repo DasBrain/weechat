@@ -1128,6 +1128,10 @@ weechat_tcl_reload_name (const char *name)
 /*
  * Evaluate TCL source code.
  *
+ * The code evaluated can itself evaluate code (nested eval): the eval script is
+ * then unloaded only at the end of the first eval, and the state of eval is
+ * restored at the end.
+ *
  * Return:
  *   1: OK
  *   0: error
@@ -1138,7 +1142,9 @@ weechat_tcl_eval (struct t_gui_buffer *buffer, int send_to_buffer_as_input,
                   int exec_commands, const char *code)
 {
     void *func_argv[1], *result;
-    int old_tcl_quiet;
+    struct t_gui_buffer *old_eval_buffer;
+    int old_tcl_quiet, old_eval_mode, old_eval_send_input;
+    int old_eval_exec_commands;
 
     if (!tcl_script_eval)
     {
@@ -1151,7 +1157,18 @@ weechat_tcl_eval (struct t_gui_buffer *buffer, int send_to_buffer_as_input,
             return 0;
     }
 
+    /*
+     * The script is running until the end of eval (including the display of
+     * output, which can execute commands): a nested eval must not unload it.
+     */
+    tcl_script_eval->running++;
+
     weechat_tcl_output_flush (tcl_script_eval->interpreter);
+
+    old_eval_mode = tcl_eval_mode;
+    old_eval_send_input = tcl_eval_send_input;
+    old_eval_exec_commands = tcl_eval_exec_commands;
+    old_eval_buffer = tcl_eval_buffer;
 
     tcl_eval_mode = 1;
     tcl_eval_send_input = send_to_buffer_as_input;
@@ -1168,12 +1185,15 @@ weechat_tcl_eval (struct t_gui_buffer *buffer, int send_to_buffer_as_input,
 
     weechat_tcl_output_flush (tcl_script_eval->interpreter);
 
-    tcl_eval_mode = 0;
-    tcl_eval_send_input = 0;
-    tcl_eval_exec_commands = 0;
-    tcl_eval_buffer = NULL;
+    tcl_eval_mode = old_eval_mode;
+    tcl_eval_send_input = old_eval_send_input;
+    tcl_eval_exec_commands = old_eval_exec_commands;
+    tcl_eval_buffer = old_eval_buffer;
 
-    if (!weechat_config_boolean (tcl_config_look_eval_keep_context))
+    tcl_script_eval->running--;
+
+    if (!weechat_config_boolean (tcl_config_look_eval_keep_context)
+        && (tcl_script_eval->running == 0))
     {
         old_tcl_quiet = tcl_quiet;
         tcl_quiet = 1;
